@@ -28,20 +28,56 @@ interface CachedClient {
 
 let cached: CachedClient | null = null;
 
+function cleanEnvValue(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.replace(/^["']|["']$/g, "");
+}
+
 function resolveRedisCredentials(): { url: string; token: string } | null {
-  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (upstashUrl && upstashToken) {
-    return { url: upstashUrl, token: upstashToken };
+  const exactPairs: Array<[string | undefined, string | undefined]> = [
+    [
+      process.env.UPSTASH_REDIS_REST_URL,
+      process.env.UPSTASH_REDIS_REST_TOKEN,
+    ],
+    [process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN],
+  ];
+
+  for (const [rawUrl, rawToken] of exactPairs) {
+    const url = cleanEnvValue(rawUrl);
+    const token = cleanEnvValue(rawToken);
+    if (url && token) {
+      return { url, token };
+    }
   }
 
-  const kvUrl = process.env.KV_REST_API_URL?.trim();
-  const kvToken = process.env.KV_REST_API_TOKEN?.trim();
-  if (kvUrl && kvToken) {
-    return { url: kvUrl, token: kvToken };
+  // Support Vercel Marketplace custom prefixes (e.g., <PREFIX>_KV_REST_API_URL / <PREFIX>_UPSTASH_REDIS_REST_URL)
+  const suffixPairs: Array<[RegExp, string]> = [
+    [/^([A-Z0-9_]+)_UPSTASH_REDIS_REST_URL$/, "_UPSTASH_REDIS_REST_TOKEN"],
+    [/^([A-Z0-9_]+)_KV_REST_API_URL$/, "_KV_REST_API_TOKEN"],
+    [/^([A-Z0-9_]+)_REDIS_REST_URL$/, "_REDIS_REST_TOKEN"],
+    [/^([A-Z0-9_]+)_REST_API_URL$/, "_REST_API_TOKEN"],
+  ];
+
+  const envKeys = Object.keys(process.env).sort();
+  for (const [pattern, tokenSuffix] of suffixPairs) {
+    for (const key of envKeys) {
+      if (key.startsWith("NEXT_PUBLIC_")) continue;
+      const match = key.match(pattern);
+      if (!match) continue;
+      const url = cleanEnvValue(process.env[key]);
+      const token = cleanEnvValue(process.env[`${match[1]}${tokenSuffix}`]);
+      if (url && token) {
+        return { url, token };
+      }
+    }
   }
 
   return null;
+}
+
+export function isRedisConfigured(): boolean {
+  return resolveRedisCredentials() !== null;
 }
 
 export function getRedisClient(): Redis | null {
