@@ -4,6 +4,7 @@ import {
   Geist,
   Instrument_Serif,
 } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { getSiteUrl } from "@/lib/site";
 import "./globals.css";
 
@@ -72,6 +73,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <div className="relative z-10 flex min-h-full flex-1 flex-col">
           {children}
         </div>
+        <Analytics />
       </body>
     </html>
   );
