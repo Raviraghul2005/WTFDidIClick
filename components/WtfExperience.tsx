@@ -16,10 +16,39 @@ import {
 const noopSubscribe = () => () => {};
 const getOriginSnapshot = () => window.location.origin;
 
+const VISITOR_REFRESH_INTERVAL_MS = 60_000;
+const visitorNumberFormatter = new Intl.NumberFormat("en-US");
+
+interface VisitorApiResponse {
+  count?: number | null;
+}
+
+let initialVisitPromise: Promise<number | null> | null = null;
+
+function registerHomeVisitOnce(): Promise<number | null> {
+  if (!initialVisitPromise) {
+    initialVisitPromise = fetch("/api/visit", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as VisitorApiResponse;
+        return typeof data.count === "number" && Number.isFinite(data.count)
+          ? data.count
+          : null;
+      })
+      .catch(() => null);
+  }
+  return initialVisitPromise;
+}
+
 export function WtfExperience() {
   const [clicks, setClicks] = useState(0);
   const [nudgeKey, setNudgeKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [visitorCount, setVisitorCount] = useState<number | null>(null);
 
   const siteOrigin = useSyncExternalStore(
     noopSubscribe,
@@ -43,6 +72,47 @@ export function WtfExperience() {
       document.title = defaultTitle;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const abortController = new AbortController();
+
+    void registerHomeVisitOnce().then((count) => {
+      if (active) {
+        setVisitorCount(count);
+      }
+    });
+
+    const intervalId = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/visitor-count", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: abortController.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as VisitorApiResponse;
+        if (!active) return;
+        setVisitorCount(
+          typeof data.count === "number" && Number.isFinite(data.count)
+            ? data.count
+            : null
+        );
+      } catch {
+        // Ignore abort and transient network errors cleanly
+      }
+    }, VISITOR_REFRESH_INTERVAL_MS);
+
+    return () => {
+      active = false;
+      abortController.abort();
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  const formattedVisitors =
+    visitorCount !== null ? visitorNumberFormatter.format(visitorCount) : "—";
 
   function handlePrimaryClick() {
     setClicks((prev) => prev + 1);
@@ -84,14 +154,16 @@ export function WtfExperience() {
         </div>
 
         <div
-          aria-label="Visitor count placeholder"
+          aria-label="Unique visitors"
           className="inline-flex items-center gap-2 rounded-full border border-white/14 bg-white/[0.03] px-3.5 py-1.5 text-xs"
         >
           <UsersIcon className="h-3.5 w-3.5 text-lime" />
           <span className="text-[11px] font-medium tracking-[0.12em] text-ink-muted uppercase">
             VISITORS
           </span>
-          <span className="font-semibold leading-none text-lime">—</span>
+          <span className="font-semibold leading-none text-lime tabular-nums">
+            {formattedVisitors}
+          </span>
         </div>
       </header>
 
